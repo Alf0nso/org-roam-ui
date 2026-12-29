@@ -276,6 +276,50 @@ TODO: Be able to delete individual nodes."
   (org-roam-ui-follow-mode -1)
   (message "Connection with org-roam-ui closed."))
 
+
+(defun org-roam-ui--citing-bib-files (key)
+  "Return the bibliography files used by the files that cite KEY."
+  (delete-dups
+   (mapcan (lambda (file)
+             (org-roam-with-temp-buffer
+                 file
+               (copy-sequence (org-cite-list-bibliography-files))))
+           (org-roam-ui--citing-files key))))
+
+(defun org-roam-ui--bib-title (key)
+  "Return the bibliography title of KEY, or nil if there is none."
+  (seq-some (lambda (file)
+              (org-roam-with-temp-buffer
+                  file
+                (when-let ((title (org-cite-basic--get-field 'title key nil t)))
+                  ;; BibTeX uses braces to protect capital letters.
+                  (replace-regexp-in-string "[{}]" "" title))))
+            (org-roam-ui--citing-files key)))
+
+(defun org-roam-ui--bib-abstract (key)
+  "Return the bibliography abstract of KEY, or nil if there is none."
+  (seq-some (lambda (file)
+              (org-roam-with-temp-buffer
+                  file
+                (when-let ((abstract (org-cite-basic--get-field 'abstract key nil t)))
+                  ;; BibTeX uses braces to protect capital letters.
+                  (replace-regexp-in-string "[{}]" "" abstract))
+                ))
+            (org-roam-ui--citing-files key)))
+
+(defun org-roam-ui--citing-files (key)
+  "Return the files that cite KEY."
+  (mapcar #'car
+          (org-roam-db-query
+           [:select :distinct [nodes:file] :from citations
+                    :inner :join nodes :on (= citations:node-id nodes:id)
+                    :where (= citations:cite-key $s1)]
+           key)))
+
+(defun org-roam-ui--no-file (id node)
+  "Return links to the bibliography files for citation ID.  NODE is unused."
+  (org-roam-ui--bib-abstract id))
+
 (defun org-roam-ui--get-text (id)
   "Retrieve the text from org-node ID."
   (let*
@@ -283,7 +327,7 @@ TODO: Be able to delete individual nodes."
                                  :id id)))
        (file (org-roam-node-file node)))
     (if (null file)
-        nil
+        (org-roam-ui--no-file id node)
       (org-roam-with-temp-buffer
        file
        (when (> (org-roam-node-level node) 0)
@@ -397,7 +441,8 @@ unchanged."
   (list
    ref
    ref
-   (org-roam-ui--find-ref-title ref)
+   (or (org-roam-ui--bib-title ref)
+       (org-roam-ui--find-ref-title ref))
    0
    0
    'nil
